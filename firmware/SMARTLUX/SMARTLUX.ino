@@ -1437,6 +1437,9 @@ void setup() {
   if (!validCookieValue(g_token, SLX_TOKEN_MAX_LEN)) {
     Serial.println(F("# ERROR: token tidak valid. Pakai 1-64 karakter [A-Za-z0-9_.-]."));
   }
+  if (usingDefaultToken(g_token, ESP.getEfuseMac())) {
+    Serial.println(F("# WARNING: SMARTLUX_TOKEN not set - dashboard token derived from MAC, LAN-only demo"));
+  }
 
   // Konfigurasi runtime dari NVS (delay-off & frekuensi PWM) harus dibaca
   // SEBELUM ledcAttach agar PWM langsung memakai frekuensi tersimpan.

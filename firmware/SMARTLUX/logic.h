@@ -216,6 +216,14 @@ static inline bool tokenEquals(const char *a, const char *b) {
   return diff == 0;
 }
 
+// True when `token` is exactly the MAC-derived default (SMARTLUX_TOKEN was
+// not set), so boot can warn loudly that the dashboard is a LAN-only demo.
+static inline bool usingDefaultToken(const char *token, uint64_t mac) {
+  char fallback[13];
+  if (!formatMacToken(mac, fallback, sizeof(fallback))) return false;
+  return tokenEquals(token, fallback);
+}
+
 // Cookie values use only letters, digits, '_', '-' and '.'. Length 1..maxLen.
 static inline bool validCookieValue(const char *value, size_t maxLen) {
   if (!value || maxLen == 0) return false;
