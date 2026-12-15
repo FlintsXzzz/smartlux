@@ -244,6 +244,18 @@ void test_token_equals(void) {
   TEST_ASSERT_FALSE(tokenEquals("abc", nullptr));
 }
 
+void test_using_default_token(void) {
+  char mac_token[16];
+  TEST_ASSERT_TRUE(formatMacToken(0xAABBCCDDEEFFULL, mac_token, sizeof(mac_token)));
+  TEST_ASSERT_TRUE(usingDefaultToken(mac_token, 0xAABBCCDDEEFFULL));
+  // A different MAC no longer matches the derived default.
+  TEST_ASSERT_FALSE(usingDefaultToken(mac_token, 0x112233445566ULL));
+  // Case matters: the default is lowercase hex.
+  TEST_ASSERT_FALSE(usingDefaultToken("AABBCCDDEEFF", 0xAABBCCDDEEFFULL));
+  TEST_ASSERT_FALSE(usingDefaultToken("custom-token", 0xAABBCCDDEEFFULL));
+  TEST_ASSERT_FALSE(usingDefaultToken(nullptr, 0xAABBCCDDEEFFULL));
+}
+
 void test_valid_cookie_value(void) {
   TEST_ASSERT_TRUE(validCookieValue("aabbccddeeff", 64));
   TEST_ASSERT_TRUE(validCookieValue("Ab-9_x.y", 64));
@@ -422,6 +434,7 @@ int main(int, char **) {
   RUN_TEST(test_button_debounce_zero_window);
   RUN_TEST(test_format_mac_token);
   RUN_TEST(test_token_equals);
+  RUN_TEST(test_using_default_token);
   RUN_TEST(test_valid_cookie_value);
   RUN_TEST(test_find_cookie_value);
   RUN_TEST(test_mqtt_configured);
