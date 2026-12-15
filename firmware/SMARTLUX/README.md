@@ -63,9 +63,9 @@ pio device monitor -d firmware/SMARTLUX -b 115200
 1. `cp firmware/SMARTLUX/secrets.example.h firmware/SMARTLUX/secrets.h`
 2. Isi `WIFI_SSID` / `WIFI_PASS` (2,4 GHz). Jangan commit `secrets.h`.
 3. Tanpa `secrets.h` (atau masih placeholder), setelah gagal STA 20 detik
-   firmware membuka AP: SSID `SMARTLUX-XXXX`, password `smartlux-xxxx`.
-   Sandi itu diturunkan dari MAC dan dicetak di Serial. Untuk sandi sendiri,
-   aktifkan `SMARTLUX_AP_PASS` di `secrets.h`.
+   firmware membuka AP: SSID `SMARTLUX-XXXX`, password acak 128-bit per
+   perangkat yang disimpan di NVS dan dicetak di Serial (bukan turunan MAC).
+   Untuk sandi sendiri, aktifkan `SMARTLUX_AP_PASS` di `secrets.h`.
 4. Selama AP hidup, firmware mencoba STA lagi tiap 60 detik; kalau berhasil,
    AP ditutup dan perangkat pindah ke IP dari router.
 
@@ -77,9 +77,9 @@ sekolah yang memblokir multicast sering gagal menerjemahkan `.local`; pakai IP.
 |---|---|
 | `GET /` | dashboard (HTML/CSS/JS inline, tanpa CDN), polling 1 dtk |
 | `GET /api/status` | JSON: `light_adc, light_pct, lux_est, pir, lamp, mode, voltage_v, current_ma, power_mw, energy_wh, lamp_energy_wh, savings_pct, uptime_s, ip` + status tambahan `pir_state, light_state, button_state, oled_page, energy_phase, oled_device, ina_device, lamp_state, boot_phase, lamp_pwm, lux_bh, delay_s, pwm_hz, savings_margin_pp` |
-| `GET /api/override?mode=auto\|on\|off` | paksa AUTO / NYALA / MATI |
-| `GET /api/reset` | nol-kan energi terhitung, riwayat, dan nilai tersimpan di NVS (daya lampu hasil belajar ikut dihapus) |
-| `GET /api/config` | tanpa argumen: JSON `delay_s, pwm_hz, bh1750` (publik). Dengan `?delay=5..200&pwm=100\|500\|1000\|5000`: ubah konfigurasi runtime (butuh token + gate 300 ms), disimpan ke NVS |
+| `POST /api/override?mode=auto\|on\|off` | paksa AUTO / NYALA / MATI (butuh token + Origin/Referer) |
+| `POST /api/reset` | nol-kan energi terhitung, riwayat, dan nilai tersimpan di NVS (daya lampu hasil belajar ikut dihapus) |
+| `GET /api/config` | tanpa argumen: JSON `delay_s, pwm_hz, bh1750` (publik). `POST /api/config?delay=5..200&pwm=100\|500\|1000\|5000`: ubah konfigurasi runtime (butuh token + Origin/Referer + gate 300 ms), disimpan ke NVS |
 | `GET /api/history` | JSON 60 sampel terakhir (`t` detik, `mw`, `pwm`) untuk grafik; publik, hanya baca |
 | `GET /api/export` | unduh CSV `t_s,mw,pwm` dari riwayat yang sama |
 | `GET /chart` | halaman grafik daya + duty, ringkasan lux/penghematan, dan kontrol delay/PWM (PROGMEM, tanpa CDN) |
@@ -179,7 +179,7 @@ Untuk analisis grafik tanpa Serial, gunakan `/api/history` (JSON) atau
 |---|---|
 | OLED tidak ada | log Serial, kontrol + web tetap jalan |
 | INA219 tidak ada | V/I/P = 0, energi tidak bertambah, kontrol tetap jalan |
-| WiFi gagal 20 dtk | AP `SMARTLUX-XXXX` / `smartlux-xxxx` (dari MAC) |
+| WiFi gagal 20 dtk | AP `SMARTLUX-XXXX` / sandi acak NVS (dicetak di Serial) |
 | mDNS gagal | akses lewat IP |
 | INA219 tidak merespons 3× berturut-turut | bus I²C di-reset (end/begin, timeout 100 ms) lalu OLED/INA219 diinisialisasi ulang; log ke Serial |
 | `loop()` macet > 10 dtk | task watchdog ESP32 me-reset board (panic) |
@@ -205,11 +205,12 @@ karena keterbatasan PROGMEM; buka URL-nya langsung.
 
 Firmware dapat diperbarui lewat jaringan dengan ArduinoOTA (hostname
 `smartlux`, port 8266). **OTA hanya aktif bila `SMARTLUX_OTA_PASS` didefinisikan
-di `secrets.h` dengan panjang minimal 8 karakter**; tanpa itu OTA dinonaktifkan
-dan pesan alasan dicetak di Serial. Token dashboard turunan MAC sengaja **tidak**
-dipakai sebagai sandi OTA karena bisa dihitung orang di LAN. Update berjalan di
-STA maupun AP, dan `ArduinoOTA.handle()` dipanggil di `loop()` tanpa `delay()`
-hanya bila OTA aktif. Contoh:
+di `secrets.h` dan lolos kebijakan: minimal 12 karakter, minimal 3 kelas
+karakter (huruf kecil/besar/angka/simbol), bukan karakter berulang, dan bukan
+placeholder publik**; tanpa itu OTA dinonaktifkan dan pesan alasan dicetak di
+Serial. Env OTA di `platformio.ini` sengaja tidak membawa sandi apa pun. Update
+berjalan di STA maupun AP, dan `ArduinoOTA.handle()` dipanggil di `loop()` tanpa
+`delay()` hanya bila OTA aktif. Contoh:
 
 ```bash
 pio run -d firmware/SMARTLUX -t upload --upload-port smartlux.local
@@ -247,7 +248,7 @@ tetap bekerja.
 
 ## Autentikasi dashboard
 
-Aksi `/api/override` dan `/api/reset` memerlukan cookie `smartlux_auth`. Token berasal dari `SMARTLUX_TOKEN` di `secrets.h`, atau 12 digit heksadesimal MAC ESP32 yang dicetak ke Serial saat boot bersama URL pendaftaran. Buka `http://smartlux.local/?t=<token>` sekali untuk mendapat cookie `HttpOnly; SameSite=Strict; Path=/`. `/api/status` tetap publik untuk dashboard. Jika `secrets.h` tidak ada, token turunan MAC dapat dihitung oleh siapa pun di LAN — pakai hanya untuk demo pada jaringan lokal yang dipercaya. Token harus 1–64 karakter `[A-Za-z0-9_.-]`; karakter Base64 (`+`, `/`, `=`) ditolak. Saat boot tanpa `SMARTLUX_TOKEN`, firmware mencetak `PERINGATAN` di Serial bahwa token turunan MAC dapat dihitung di LAN; helper `usingDefaultToken()` di `logic.h` mendeteksi kondisi itu (dipakai oleh test native).
+Aksi `POST /api/override`, `POST /api/reset`, dan mutasi `POST /api/config` memerlukan cookie `smartlux_auth` **dan** Origin/Referer yang cocok (permintaan tanpa keduanya ditolak). Token berasal dari `SMARTLUX_TOKEN` di `secrets.h` (minimal 16 karakter) atau token acak 128-bit yang dibuat sekali dan disimpan di NVS. Token **tidak pernah dicetak ke Serial**. Daftar sekali dengan mem-POST token sebagai badan polos: `curl --data-binary "$TOKEN" -H "Origin: http://smartlux.local" http://smartlux.local/`; server membalas `Set-Cookie: smartlux_auth=<token>; HttpOnly; SameSite=Strict; Path=/` dan redirect ke `/`. Pendaftaran lewat `?t=` di URL sudah dihapus (token tidak boleh tertinggal di riwayat/log). `/api/status` dan `GET /api/config` tetap publik untuk dashboard. Token harus 16–64 karakter `[A-Za-z0-9_.-]`; karakter Base64 (`+`, `/`, `=`) ditolak. Tidak ada lagi fallback turunan MAC: tanpa `SMARTLUX_TOKEN`, token NVS acak tidak dapat ditebak siapa pun.
 
 ## 13. MQTT + Home Assistant discovery (opsional, R6)
 

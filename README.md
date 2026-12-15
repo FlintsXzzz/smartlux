@@ -41,7 +41,7 @@ pio run -d firmware/SMARTLUX -t upload
 pio device monitor -d firmware/SMARTLUX -b 115200
 ```
 
-Tanpa `secrets.h`, setelah 20 detik gagal terhubung firmware membuka AP `SMARTLUX-XXXX` dengan sandi `smartlux-xxxx` (diturunkan dari MAC, dicetak di Serial). Buka `http://192.168.4.1` atau `http://smartlux.local`. Jika mDNS `.local` gagal (jaringan sekolah sering memblokir multicast), gunakan alamat IP yang tampil di Serial/OLED. Lihat detail lengkap di [README firmware](firmware/SMARTLUX/README.md#4-wifi--dashboard).
+Tanpa `secrets.h`, setelah 20 detik gagal terhubung firmware membuka AP `SMARTLUX-XXXX` dengan sandi acak 128-bit per perangkat yang disimpan di NVS dan dicetak di Serial (bukan turunan MAC). Buka `http://192.168.4.1` atau `http://smartlux.local`. Jika mDNS `.local` gagal (jaringan sekolah sering memblokir multicast), gunakan alamat IP yang tampil di Serial/OLED. Lihat detail lengkap di [README firmware](firmware/SMARTLUX/README.md#4-wifi--dashboard).
 
 ## Dashboard
 
@@ -69,7 +69,7 @@ Firmware lolos kompilasi dengan Arduino CLI dan PlatformIO. Pengujian fisik beri
 
 Lihat [kebijakan keamanan](.github/SECURITY.md) untuk cara melaporkan kerentanan. Perangkat ini ditujukan untuk jaringan lokal yang dipercaya. Kredensial WiFi ada di `firmware/SMARTLUX/secrets.h`, yang di-ignore git.
 
-Aksi dashboard (`/api/override`, `/api/reset`) dilindungi token: daftar sekali lewat `http://smartlux.local/?t=<token>`, lalu cookie `smartlux_auth` dipakai browser. `/api/status` tetap bisa dibaca tanpa token. Token turunan MAC hanya untuk demo di LAN yang dipercaya; set `SMARTLUX_TOKEN` di `firmware/SMARTLUX/secrets.h` untuk pemakaian lain.
+Aksi dashboard (`POST /api/override`, `POST /api/reset`, mutasi `POST /api/config`) dilindungi token dan wajib menyertakan Origin/Referer yang cocok: daftar sekali dengan mem-POST token ke `/` (badan polos), lalu cookie `smartlux_auth` dipakai browser. `/api/status` dan `GET /api/config` tetap bisa dibaca tanpa token. Tidak ada lagi token turunan MAC atau pendaftaran lewat `?t=`: set `SMARTLUX_TOKEN` (minimal 16 karakter) di `firmware/SMARTLUX/secrets.h`, atau pakai token acak NVS yang tidak pernah dicetak.
 
 ## Lisensi
 

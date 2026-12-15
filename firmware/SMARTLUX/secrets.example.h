@@ -5,8 +5,8 @@
 //
 // Jika secrets.h tidak ada (atau nilainya masih placeholder), firmware
 // otomatis menjalankan mode Access Point:
-//   SSID     : SMARTLUX-XXXX  (XXXX = 4 digit terakhir MAC)
-//   Password : smartlux-xxxx  (diturunkan dari MAC, dicetak di Serial)
+//   SSID     : SMARTLUX-XXXX  (XXXX = 4 digit terakhir MAC, bukan rahasia)
+//   Sandi    : acak 128-bit per perangkat, disimpan di NVS, dicetak di Serial
 //   URL      : http://192.168.4.1  atau  http://smartlux.local
 
 #pragma once
@@ -16,27 +16,26 @@
 #define WIFI_PASS "GANTI_PASSWORD"
 
 // Password AP fallback. Baris ini opsional: kalau dibiarkan komentar, firmware
-// menurunkan sandi dari MAC perangkat sehingga tidak ada sandi tetap di repo.
-// Kalau diaktifkan, pakai minimal 8 karakter untuk WPA2 dan jangan di-commit.
+// membuat sandi acak 128-bit per perangkat dan menyimpannya di NVS. Kalau
+// diaktifkan, pakai minimal 8 karakter untuk WPA2 dan jangan di-commit.
 // #define SMARTLUX_AP_PASS "ganti-sandi-ap"
 
-// Token dashboard (opsional). Jika SMARTLUX_TOKEN tidak didefinisikan, firmware
-// memakai 12 digit heksadesimal dari MAC WiFi sebagai token dan mencetaknya di
-// Serial beserta URL enroll: http://smartlux.local/?t=<token>
-// Token turunan MAC TIDAK aman terhadap orang yang bisa melihat MAC di LAN;
-// gunakan hanya untuk demo di jaringan tepercaya. Untuk pemakaian nyata, set
-// token sendiri di secrets.h (jangan di-commit).
+// Token dashboard. Jika tidak didefinisikan, firmware membuat token acak
+// 128-bit sekali dan menyimpannya di NVS. Token TIDAK PERNAH dicetak ke Serial.
+// Set token sendiri di sini (jangan di-commit) agar bisa dipakai mendaftar.
 //
-// Aturan token: 1-64 karakter, hanya huruf, angka, '_', '-', dan '.'.
+// Aturan token: 16-64 karakter, hanya huruf, angka, '_', '-', dan '.'.
 // Jangan pakai Base64 ('+', '/', '=') karena ditolak sebagai nilai cookie.
-// Enroll sekali lewat /?t=<token>; setelah itu browser menyimpan cookie
-// HttpOnly SameSite=Strict. Token juga tercatat di riwayat browser.
+// Daftar sekali: POST badan polos ke / dengan Origin yang cocok, mis.
+//   curl --data-binary "$SMARTLUX_TOKEN" -H "Origin: http://smartlux.local" \
+//        http://smartlux.local/
+// Setelah itu browser menyimpan cookie HttpOnly SameSite=Strict.
 // #define SMARTLUX_TOKEN "ganti-token-panjang-dan-unik"
 
-// Sandi OTA (opt-in). OTA hanya aktif bila define ini ADA dan panjangnya
-// >= 8 karakter; kalau tidak, OTA dinonaktifkan (pesan di Serial). Token
-// dashboard turunan MAC tidak dipakai karena mudah dihitung orang di LAN.
-// Pakai sandi unik yang kuat dan jangan di-commit.
+// Sandi OTA (opt-in). OTA hanya aktif bila define ini ADA dan lolos kebijakan:
+// >= 12 karakter, minimal 3 kelas karakter (huruf kecil/besar/angka/simbol),
+// bukan karakter berulang, dan bukan placeholder publik. Kalau tidak, OTA
+// dinonaktifkan (pesan di Serial). Pakai sandi unik dan jangan di-commit.
 // #define SMARTLUX_OTA_PASS "ganti-sandi-ota-panjang"
 
 // MQTT + Home Assistant discovery (opt-in, R6). Kopi blok di bawah ke secrets.h
