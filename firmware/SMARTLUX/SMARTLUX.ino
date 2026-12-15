@@ -48,6 +48,8 @@
 #include <Preferences.h>
 #include <ArduinoOTA.h>
 #include <esp_task_wdt.h>
+#include <esp_random.h>
+#include <bootloader_random.h>
 #include "logic.h"
 
 // --- Kredensial WiFi (tidak di-commit) --------------------------------------
@@ -58,8 +60,27 @@
 // file ini tidak menyentuh g_net/variabel global lain yang dideklarasikan di bawah.
 #include "mqtt.h"
 
-// Sandi AP tidak punya nilai bawaan di sini. Sumbernya secrets.h, atau
-// diturunkan dari MAC perangkat oleh apPassword().
+// Sandi AP tidak punya nilai bawaan di sini: secrets.h (opsional) atau sandi
+// acak per perangkat yang disimpan di NVS. Tidak ada turunan MAC.
+
+#if defined(SMARTLUX_TOKEN)
+static_assert(sizeof(SMARTLUX_TOKEN) - 1 >= 16u,
+              "SMARTLUX_TOKEN minimal 16 karakter");
+static_assert(sizeof(SMARTLUX_TOKEN) - 1 <= SLX_TOKEN_MAX_LEN,
+              "SMARTLUX_TOKEN maksimal 64 karakter");
+#endif
+#if defined(SMARTLUX_AP_PASS)
+static_assert(sizeof(SMARTLUX_AP_PASS) - 1 >= 8u,
+              "SMARTLUX_AP_PASS minimal 8 karakter");
+static_assert(sizeof(SMARTLUX_AP_PASS) - 1 <= 63u,
+              "SMARTLUX_AP_PASS maksimal 63 karakter");
+#endif
+#if defined(SMARTLUX_OTA_PASS)
+static_assert(sizeof(SMARTLUX_OTA_PASS) - 1 >= 12u,
+              "SMARTLUX_OTA_PASS minimal 12 karakter");
+static_assert(sizeof(SMARTLUX_OTA_PASS) - 1 <= 64u,
+              "SMARTLUX_OTA_PASS maksimal 64 karakter");
+#endif
 
 // --- Pin map (JANGAN diubah tanpa memperbarui proposal) ----------------------
 static const int PIN_LDR    = 34;  // ADC1_CH6, input-only, maks 3,3 V
@@ -414,63 +435,63 @@ const hist=Array(60).fill(0);
 const f=(v,d)=>v.toLocaleString('id-ID',{minimumFractionDigits:d,maximumFractionDigits:d});
 const up=s=>{const m=Math.floor(s/60);return m<60?m+'m':Math.floor(m/60)+'j '+(m%60)+'m'};
  function why(d){
-  if(d.mode!=='auto')return 'Manual';
-  if(d.lamp)return d.pir?'Gelap dan ada gerakan':'Gelap, tunda mati';
-  return d.light_pct<DARK?'Gelap, menunggu gerakan':'Terang';
+ if(d.mode!=='auto')return 'Manual';
+ if(d.lamp)return d.pir?'Gelap dan ada gerakan':'Gelap, tunda mati';
+ return d.light_pct<DARK?'Gelap, menunggu gerakan':'Terang';
 }
  function paint(d){
-  const w=d.lamp?'Nyala':'Mati';if($('word').textContent!==w)$('word').textContent=w;
-  $('state').classList.toggle('on',!!d.lamp);
-  $('why').textContent=why(d);
-  $('lux').textContent=Math.round(d.lux_est);
-  $('pct').textContent=d.light_pct+'%';
-  $('lit').style.width=Math.max(0,Math.min(100,d.light_pct))+'%';
-  $('sav').innerHTML=f(d.savings_pct,1)+'<small>%</small>';
-  $('mbar').style.width=Math.max(0,Math.min(100,d.savings_pct))+'%';
-  $('wh').textContent=d.savings_pct<99.9
-    ?f(d.lamp_energy_wh,2)+' Wh dari '+f(d.lamp_energy_wh/(1-d.savings_pct/100),2)+' Wh'
-    :f(d.lamp_energy_wh,2)+' Wh';
-  $('volt').innerHTML=f(d.voltage_v,2)+'<small>V</small>';
-  $('cur').innerHTML=Math.round(d.current_ma)+'<small>mA</small>';
-  $('pwr').innerHTML=f(d.power_mw/1000,2)+'<small>W</small>';
-  $('tot').innerHTML=f(d.energy_wh,2)+'<small>Wh</small>';
-  $('pir').textContent=d.pir?'Ada':'Tidak';
-  $('up').textContent=up(d.uptime_s);
-  if($('ip').textContent!==d.ip)$('ip').textContent=d.ip;
-  $('conn').classList.remove('down');
-  mode=d.mode;
-  for(const m of ['auto','on','off'])$('b-'+m).setAttribute('aria-pressed',mode===m);
-  hist.push(d.lamp?1:0);hist.shift();
-  $('duty').textContent='Nyala '+hist.reduce((a,b)=>a+b,0)+' s dari 60 s';
+ const w=d.lamp?'Nyala':'Mati';if($('word').textContent!==w)$('word').textContent=w;
+ $('state').classList.toggle('on',!!d.lamp);
+ $('why').textContent=why(d);
+ $('lux').textContent=Math.round(d.lux_est);
+ $('pct').textContent=d.light_pct+'%';
+ $('lit').style.width=Math.max(0,Math.min(100,d.light_pct))+'%';
+ $('sav').innerHTML=f(d.savings_pct,1)+'<small>%</small>';
+ $('mbar').style.width=Math.max(0,Math.min(100,d.savings_pct))+'%';
+ $('wh').textContent=d.savings_pct<99.9
+   ?f(d.lamp_energy_wh,2)+' Wh dari '+f(d.lamp_energy_wh/(1-d.savings_pct/100),2)+' Wh'
+   :f(d.lamp_energy_wh,2)+' Wh';
+ $('volt').innerHTML=f(d.voltage_v,2)+'<small>V</small>';
+ $('cur').innerHTML=Math.round(d.current_ma)+'<small>mA</small>';
+ $('pwr').innerHTML=f(d.power_mw/1000,2)+'<small>W</small>';
+ $('tot').innerHTML=f(d.energy_wh,2)+'<small>Wh</small>';
+ $('pir').textContent=d.pir?'Ada':'Tidak';
+ $('up').textContent=up(d.uptime_s);
+ if($('ip').textContent!==d.ip)$('ip').textContent=d.ip;
+ $('conn').classList.remove('down');
+ mode=d.mode;
+ for(const m of ['auto','on','off'])$('b-'+m).setAttribute('aria-pressed',mode===m);
+ hist.push(d.lamp?1:0);hist.shift();
+ $('duty').textContent='Nyala '+hist.reduce((a,b)=>a+b,0)+' s dari 60 s';
 }
  function mock(){
-  E+=.0004;
-  return {light_pct:44,light_adc:1820,lux_est:182,pir:true,lamp:mode!=='off'&&Math.floor(Date.now()/5000)%4!=3,mode,
-    voltage_v:4.98,current_ma:312,power_mw:1554,energy_wh:E,lamp_energy_wh:L,
-    savings_pct:S,uptime_s:(Date.now()-t0)/1000,ip:'192.168.1.42'};
+ E+=.0004;
+ return {light_pct:44,light_adc:1820,lux_est:182,pir:true,lamp:mode!=='off'&&Math.floor(Date.now()/5000)%4!=3,mode,
+   voltage_v:4.98,current_ma:312,power_mw:1554,energy_wh:E,lamp_energy_wh:L,
+   savings_pct:S,uptime_s:(Date.now()-t0)/1000,ip:'192.168.1.42'};
 }
  async function refresh(){
-  if(demo){paint(mock());return;}
-  try{
-    const r=await fetch('/api/status',{cache:'no-store'});
-    if(!r.ok)throw 0;
-    paint(await r.json());
-  }catch(e){
-    $('conn').classList.add('down');
-    $('ip').textContent='Terputus';
-  }
+ if(demo){paint(mock());return;}
+ try{
+   const r=await fetch('/api/status',{cache:'no-store'});
+   if(!r.ok)throw 0;
+   paint(await r.json());
+ }catch(e){
+   $('conn').classList.add('down');
+   $('ip').textContent='Terputus';
+ }
 }
- async function act(u){let r=await fetch(u);if(r.status===429){await new Promise(ok=>setTimeout(ok,350));r=await fetch(u);}return r;}
+ async function act(u){const o={method:'POST'};let r=await fetch(u,o);if(r.status===429){await new Promise(ok=>setTimeout(ok,350));r=await fetch(u,o);}return r;}
  async function setMode(m){
-  if(demo){mode=m;paint(mock());return;}
-  try{await act('/api/override?mode='+m);}catch(e){}
-  refresh();
+ if(demo){mode=m;paint(mock());return;}
+ try{await act('/api/override?mode='+m);}catch(e){}
+ refresh();
 }
 for(const m of['auto','on','off'])$('b-'+m).onclick=()=>setMode(m);
 $('reset').onclick=()=>{
-  if(!confirm('Reset energi terhitung?'))return;
-  if(demo){E=0;L=0;S=0;paint(mock());return;}
-  act('/api/reset').then(refresh,refresh);
+ if(!confirm('Reset energi terhitung?'))return;
+ if(demo){E=0;L=0;S=0;paint(mock());return;}
+ act('/api/reset').then(refresh,refresh);
 };
 refresh();setInterval(refresh,1000);
 </script>
@@ -556,7 +577,7 @@ a:hover{text-decoration:underline}
   const d=$('d').value,p=$('p').value;
   $('msg').textContent='menyimpan...';
   try{
-   const r=await fetch('/api/config?delay='+d+'&pwm='+p,{cache:'no-store'});
+   const r=await fetch('/api/config?delay='+d+'&pwm='+p,{method:'POST',cache:'no-store'});
    $('msg').textContent=r.ok?'tersimpan':'gagal ('+r.status+')';
   }catch(e){$('msg').textContent='gagal';}
  };
@@ -1011,33 +1032,77 @@ static void restartMdns() {
 }
 
 static bool g_haveCreds = false;
-static char g_apPass[20];
+static char g_apPass[64];
+static_assert(sizeof(g_apPass) >= 33u, "AP password must hold 32 hex + NUL");
 
-// Kredensial secrets.h dipakai kalau ada. Tanpa itu sandi diturunkan dari MAC
-// supaya tidak ada sandi tetap yang ikut terbit di repositori.
-static const char *apPassword() {
-#if defined(SMARTLUX_AP_PASS)
-  strncpy(g_apPass, SMARTLUX_AP_PASS, sizeof(g_apPass) - 1);
-  g_apPass[sizeof(g_apPass) - 1] = '\0';
-#else
-  snprintf(g_apPass, sizeof(g_apPass), "smartlux-%04x",
-           (unsigned)(ESP.getEfuseMac() & 0xFFFFULL));
+// Draw random bytes only while the entropy source is explicitly enabled, and
+// disable it again before WiFi/ADC are initialised (Espressif requirement).
+// Never fall back to a MAC-derived or fixed value.
+static void secureRandom(void *buf, size_t len) {
+  bootloader_random_enable();
+  esp_fill_random(buf, len);
+  bootloader_random_disable();
+}
+
+// Dashboard token: a configured SMARTLUX_TOKEN wins; otherwise a 128-bit random
+// token is generated once and stored in NVS. NEVER printed to Serial -- set the
+// token in secrets.h or read it from NVS to enrol.
+static void initToken() {
+#if defined(SMARTLUX_TOKEN)
+  if (validConfiguredToken(SMARTLUX_TOKEN)) {
+    snprintf(g_token, sizeof(g_token), "%s", SMARTLUX_TOKEN);
+    Serial.println(F("# token dari secrets.h"));
+    return;
+  }
+  Serial.println(F("# SMARTLUX_TOKEN tidak valid; memakai token NVS"));
 #endif
-  return g_apPass;
+  const String stored = g_prefs.getString("token", "");
+  if (validConfiguredToken(stored.c_str())) {
+    snprintf(g_token, sizeof(g_token), "%s", stored.c_str());
+    return;
+  }
+  uint8_t raw[16];
+  secureRandom(raw, sizeof(raw));
+  bytesToHex(raw, sizeof(raw), g_token, sizeof(g_token));
+  if (g_prefs.putString("token", g_token) != strlen(g_token)) {
+    Serial.println(F("# NVS: gagal menulis token"));
+  } else {
+    Serial.println(F("# token provisioned (NVS)"));
+  }
+}
+
+// Per-device AP password: SMARTLUX_AP_PASS wins only when it passes
+// validApPass(); otherwise a random 128-bit password is stored once in NVS.
+// Printed only when the AP actually starts (local console = physical access).
+static void initApPass() {
+#if defined(SMARTLUX_AP_PASS)
+  if (validApPass(SMARTLUX_AP_PASS)) {
+    snprintf(g_apPass, sizeof(g_apPass), "%s", SMARTLUX_AP_PASS);
+    return;
+  }
+  Serial.println(F("# SMARTLUX_AP_PASS lemah; memakai sandi acak per perangkat"));
+#endif
+  const String stored = g_prefs.getString("appass", "");
+  if (validApPass(stored.c_str())) {
+    snprintf(g_apPass, sizeof(g_apPass), "%s", stored.c_str());
+    return;
+  }
+  uint8_t seed[16];
+  secureRandom(seed, sizeof(seed));
+  bytesToHex(seed, sizeof(seed), g_apPass, sizeof(g_apPass));
+  if (g_prefs.putString("appass", g_apPass) != strlen(g_apPass)) {
+    Serial.println(F("# NVS: gagal menulis appass; sandi hanya berlaku boot ini"));
+  }
 }
 
 static void startApFallback() {
   snprintf(g_apSsid, sizeof(g_apSsid), "SMARTLUX-%04X",
            (unsigned)(ESP.getEfuseMac() & 0xFFFFULL));
-  const char *pass = apPassword();
   WiFi.mode(WIFI_AP_STA);
-  if (WiFi.softAP(g_apSsid, pass)) {
+  if (WiFi.softAP(g_apSsid, g_apPass)) {
     setNetState(NET_AP);
     ipToStr(WiFi.softAPIP(), g_ip, sizeof(g_ip));
-    Serial.printf("# AP: %s -> http://%s\n", g_apSsid, g_ip);
-#if !defined(SMARTLUX_AP_PASS)
-    Serial.printf("# sandi AP: %s\n", pass);
-#endif
+    Serial.printf("# AP: %s sandi: %s -> http://%s\n", g_apSsid, g_apPass, g_ip);
     restartMdns();
   } else {
     Serial.println(F("# softAP gagal - periksa WiFi"));
@@ -1134,7 +1199,7 @@ static bool sameOrigin() {
   }
   String src = server.header("Origin");
   if (!src.length()) src = server.header("Referer");
-  if (!src.length()) return true;
+  if (!src.length()) return false;  // curl/URL bar tanpa Origin ditolak untuk mutasi
   const int p = src.indexOf("://");
   if (p < 0) return false;
   String host = src.substring(p + 3);
@@ -1162,7 +1227,64 @@ static const char CSP[] PROGMEM =
   "connect-src 'self'; img-src 'self' data:; base-uri 'none'; "
   "form-action 'none'; frame-ancestors 'none'";
 
-static bool isAuthenticated() {
+// Throttle per IP: satu penyerang tidak bisa mengunci admin dari IP lain.
+#define SLX_AUTH_SLOTS 4
+struct AuthSlot { uint32_t ip; unsigned int failures; unsigned long until; };
+static AuthSlot g_auth[SLX_AUTH_SLOTS];
+
+static uint32_t clientIp() { return (uint32_t)server.client().remoteIP(); }
+
+static int authSlotFor(uint32_t ip, bool create) {
+  for (int i = 0; i < SLX_AUTH_SLOTS; ++i) {
+    if (g_auth[i].ip == ip && ip != 0u) return i;
+  }
+  if (!create) return -1;
+  int victim = 0;
+  for (int i = 0; i < SLX_AUTH_SLOTS; ++i) {
+    if (g_auth[i].ip == 0u) {
+      g_auth[i] = AuthSlot{ip, 0u, 0UL};
+      return i;
+    }
+    if ((long)(g_auth[i].until - g_auth[victim].until) < 0) victim = i;
+  }
+  g_auth[victim] = AuthSlot{ip, 0u, 0UL};
+  return victim;
+}
+
+static bool authAllowedNow(uint32_t ip) {
+  const int idx = authSlotFor(ip, false);
+  return idx < 0 || !authBlocked(millis(), g_auth[idx].until);
+}
+
+static void authNoteFailure(uint32_t ip) {
+  const int idx = authSlotFor(ip, true);
+  if (idx < 0) return;
+  if (g_auth[idx].failures < 1000u) ++g_auth[idx].failures;
+  const unsigned long backoff = authBackoffMs((int)g_auth[idx].failures);
+  g_auth[idx].until = backoff ? millis() + backoff : 0UL;
+}
+
+static void authNoteSuccess(uint32_t ip) {
+  const int idx = authSlotFor(ip, false);
+  if (idx < 0) return;
+  g_auth[idx].failures = 0;
+  g_auth[idx].until = 0UL;
+}
+
+static void sendAuthThrottled(uint32_t ip) {
+  unsigned long waitS = 1;
+  const int idx = authSlotFor(ip, false);
+  if (idx >= 0) {
+    const long remaining = (long)(g_auth[idx].until - millis());
+    if (remaining > 0) waitS = ((unsigned long)remaining + 999UL) / 1000UL;
+  }
+  char retry[12];
+  snprintf(retry, sizeof(retry), "%lu", waitS);
+  server.sendHeader("Retry-After", retry);
+  server.send(429, "application/json", "{\"error\":\"terlalu banyak percobaan\"}");
+}
+
+static bool cookieMatches() {
   const String cookie = server.header("Cookie");
   if (!cookie.length()) return false;
   char value[SLX_TOKEN_MAX_LEN + 1];
@@ -1171,22 +1293,63 @@ static bool isAuthenticated() {
   return tokenEquals(value, g_token);
 }
 
+// Sends its own 401/429 on failure so callers only need `if (!authorized()) return;`.
+static bool authorized() {
+  const uint32_t ip = clientIp();
+  if (!authAllowedNow(ip)) {
+    sendAuthThrottled(ip);
+    return false;
+  }
+  if (cookieMatches()) {
+    authNoteSuccess(ip);
+    return true;
+  }
+  authNoteFailure(ip);
+  server.send(401, "application/json", "{\"error\":\"perlu token\"}");
+  return false;
+}
+
 static void handleRoot() {
-  if (server.hasArg("t")) {
-    const String t = server.arg("t");
-    if (!validCookieValue(t.c_str(), SLX_TOKEN_MAX_LEN) ||
-        !tokenEquals(t.c_str(), g_token)) {
-      server.send(401, "application/json", "{\"error\":\"token tidak valid\"}");
+  // Enrolmen hanya lewat badan POST polos: token di query URL tertinggal di
+  // riwayat browser/log. WebServer menggabungkan query ke tabel arg yang sama,
+  // jadi ?plain=<token> juga terlihat; wajib badan non-kosong dan tepat satu
+  // argumen bernama "plain".
+  const int bodyLength = server.header("Content-Length").toInt();
+  const bool bodyOnly = enrollBodyOnly(
+      server.method() == HTTP_POST, server.hasArg("plain"), server.hasArg("t"),
+      server.args(), server.args() > 0 && server.argName(0) == "plain",
+      bodyLength > 0);
+  if (bodyOnly) {
+    if (!sameOrigin()) {
+      server.send(403, "application/json", "{\"error\":\"lintas asal ditolak\"}");
       return;
     }
-    char cookie[SLX_TOKEN_MAX_LEN + 52];
-    snprintf(cookie, sizeof(cookie),
-             "smartlux_auth=%s; HttpOnly; SameSite=Strict; Path=/", g_token);
-    server.sendHeader("Set-Cookie", cookie);
+    const uint32_t ip = clientIp();
+    if (!authAllowedNow(ip)) {
+      sendAuthThrottled(ip);
+      return;
+    }
+    String presented = server.arg("plain");
+    presented.trim();
+    if (validCookieValue(presented.c_str(), SLX_TOKEN_MAX_LEN) &&
+        tokenEquals(presented.c_str(), g_token)) {
+      authNoteSuccess(ip);
+      char cookie[SLX_TOKEN_MAX_LEN + 52];
+      snprintf(cookie, sizeof(cookie),
+               "smartlux_auth=%s; HttpOnly; SameSite=Strict; Path=/", g_token);
+      server.sendHeader("Set-Cookie", cookie);
+      server.sendHeader("Location", "/");
+      server.send(302, "text/plain", "token tersimpan");
+    } else {
+      authNoteFailure(ip);
+      server.send(401, "application/json", "{\"error\":\"token tidak valid\"}");
+    }
+    return;
   }
   server.sendHeader("Cache-Control", "no-store");
   server.sendHeader("X-Content-Type-Options", "nosniff");
   server.sendHeader("X-Frame-Options", "DENY");
+  server.sendHeader("Referrer-Policy", "no-referrer");
   server.sendHeader("Content-Security-Policy", FPSTR(CSP));
   server.send_P(200, "text/html", INDEX_HTML);
 }
@@ -1239,10 +1402,7 @@ static void handleOverride() {
     server.send(403, "application/json", "{\"error\":\"lintas asal ditolak\"}");
     return;
   }
-  if (!isAuthenticated()) {
-    server.send(401, "application/json", "{\"error\":\"perlu token\"}");
-    return;
-  }
+  if (!authorized()) return;
   if (!server.hasArg("mode")) {
     server.send(400, "application/json", "{\"error\":\"mode wajib\"}");
     return;
@@ -1270,10 +1430,7 @@ static void handleReset() {
     server.send(403, "application/json", "{\"error\":\"lintas asal ditolak\"}");
     return;
   }
-  if (!isAuthenticated()) {
-    server.send(401, "application/json", "{\"error\":\"perlu token\"}");
-    return;
-  }
+  if (!authorized()) return;
   if (!actionAllowed()) {
     server.sendHeader("Retry-After", "1");
     server.send(429, "application/json", "{\"error\":\"terlalu sering, tunggu sebentar\"}");
@@ -1312,14 +1469,15 @@ static void handleConfig() {
     server.send(200, "application/json", json);
     return;
   }
+  if (server.method() != HTTP_POST) {
+    server.send(405, "application/json", "{\"error\":\"mutasi lewat POST\"}");
+    return;
+  }
   if (!sameOrigin()) {
     server.send(403, "application/json", "{\"error\":\"lintas asal ditolak\"}");
     return;
   }
-  if (!isAuthenticated()) {
-    server.send(401, "application/json", "{\"error\":\"perlu token\"}");
-    return;
-  }
+  if (!authorized()) return;
 
   // Validasi penuh dulu: nilai salah tidak boleh menghabiskan slot gate.
   long delayS = (long)(g_delayOffMs / 1000UL);
@@ -1407,6 +1565,7 @@ static void handleExport() {
 static void handleChart() {
   server.sendHeader("Content-Security-Policy", FPSTR(CSP));
   server.sendHeader("X-Content-Type-Options", "nosniff");
+  server.sendHeader("Referrer-Policy", "no-referrer");
   server.sendHeader("Cache-Control", "no-store");
   server.send_P(200, "text/html", CHART_HTML);
 }
@@ -1424,23 +1583,12 @@ void setup() {
   Serial.println();
   Serial.println(F("# SMARTLUX v2 - ESP32"));
 
-#if defined(SMARTLUX_TOKEN)
-  strncpy(g_token, SMARTLUX_TOKEN, SLX_TOKEN_MAX_LEN);
-  g_token[SLX_TOKEN_MAX_LEN] = '\0';
-  Serial.println(F("# Token SMARTLUX: dari secrets.h"));
-#else
-  formatMacToken(ESP.getEfuseMac(), g_token, sizeof(g_token));
-  Serial.printf("# Token SMARTLUX: %s\n", g_token);
-  Serial.printf("# Enroll: http://smartlux.local/?t=%s\n", g_token);
-  Serial.println(F("# PERINGATAN: token turunan MAC bisa dihitung orang di LAN. Set SMARTLUX_TOKEN di secrets.h."));
-#endif
-  if (!validCookieValue(g_token, SLX_TOKEN_MAX_LEN)) {
-    Serial.println(F("# ERROR: token tidak valid. Pakai 1-64 karakter [A-Za-z0-9_.-]."));
-  }
-
   // Konfigurasi runtime dari NVS (delay-off & frekuensi PWM) harus dibaca
   // SEBELUM ledcAttach agar PWM langsung memakai frekuensi tersimpan.
   g_prefs.begin("smartlux", false);
+  // Rahasia perangkat (token dashboard, sandi AP) dari NVS sebelum radio nyala.
+  initToken();
+  initApPass();
   {
     const uint32_t delayS = g_prefs.getUInt("delay_s", DELAY_DEFAULT_MS / 1000UL);
     const uint32_t pwmHz = g_prefs.getUInt("pwm_hz", PWM_DEFAULT_HZ);
@@ -1498,11 +1646,10 @@ void setup() {
   setBootPhase(BOOT_NET);
   setupWifi();
 
-  // OTA opt-in: HANYA dengan sandi eksplisit minimal 8 karakter di secrets.h.
-  // Token turunan MAC tidak boleh dipakai: bisa dihitung orang di LAN, padahal
-  // OTA memberi hak unggah firmware sembarangan (RCE). Tanpa sandi kuat, OTA mati.
+  // OTA opt-in: HANYA dengan sandi kuat di secrets.h (>=12 karakter, >=3 kelas,
+  // bukan placeholder publik). OTA memberi hak unggah firmware (RCE).
 #if defined(SMARTLUX_OTA_PASS)
-  if (strlen(SMARTLUX_OTA_PASS) >= 8) {
+  if (validOtaPass(SMARTLUX_OTA_PASS)) {
     ArduinoOTA.setHostname("smartlux");
     ArduinoOTA.setPassword(SMARTLUX_OTA_PASS);
     ArduinoOTA.onStart([]() { Serial.println(F("# OTA mulai")); });
@@ -1512,7 +1659,7 @@ void setup() {
     g_otaEnabled = true;
     Serial.println(F("# OTA aktif: smartlux.local:8266 (sandi dari secrets.h)"));
   } else {
-    Serial.println(F("# OTA DINONAKTIFKAN: SMARTLUX_OTA_PASS harus >= 8 karakter."));
+    Serial.println(F("# OTA DINONAKTIFKAN: sandi lemah/placeholder."));
   }
 #else
   Serial.println(F("# OTA DINONAKTIFKAN: set SMARTLUX_OTA_PASS di secrets.h."));
@@ -1521,15 +1668,20 @@ void setup() {
   // MQTT opt-in (R6): hanya jalan bila SMARTLUX_ENABLE_MQTT didefinisikan.
   mqttBegin();
 
-  server.on("/", HTTP_GET, handleRoot);
+  server.on("/", handleRoot);
   server.on("/api/status", HTTP_GET, handleStatus);
-  server.on("/api/override", HTTP_GET, handleOverride);
-  server.on("/api/reset", HTTP_GET, handleReset);
+  server.on("/api/override", HTTP_POST, handleOverride);
+  server.on("/api/reset", HTTP_POST, handleReset);
+  // GET tetap untuk baca konfigurasi; POST untuk mutasi (wajib Origin).
   server.on("/api/config", HTTP_GET, handleConfig);
+  server.on("/api/config", HTTP_POST, handleConfig);
   server.on("/api/history", HTTP_GET, handleHistory);
   server.on("/api/export", HTTP_GET, handleExport);
   server.on("/chart", HTTP_GET, handleChart);
   server.onNotFound(handleNotFound);
+  // Origin/Referer untuk cek asal, Content-Length untuk enrolmen badan POST.
+  const char *hdrs[] = {"Origin", "Referer", "Content-Length"};
+  server.collectHeaders(hdrs, 3);
   server.begin();
   Serial.println(F("# Web server aktif di port 80"));
   Serial.println(F("# Grafik: http://smartlux.local/chart"));

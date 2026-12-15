@@ -226,34 +226,91 @@ void test_savings_margin(void) {
 }
 
 // --- dashboard auth helpers -------------------------------------------------
-void test_format_mac_token(void) {
-  char out[16];
-  TEST_ASSERT_TRUE(formatMacToken(0ULL, out, sizeof(out)));
-  TEST_ASSERT_EQUAL_STRING("000000000000", out);
-  TEST_ASSERT_TRUE(formatMacToken(0xAABBCCDDEEFFULL, out, sizeof(out)));
-  TEST_ASSERT_EQUAL_STRING("aabbccddeeff", out);
-  TEST_ASSERT_FALSE(formatMacToken(0xAABBCCDDEEFFULL, out, 12));  // needs NUL
-}
-
 void test_token_equals(void) {
   TEST_ASSERT_TRUE(tokenEquals("abc", "abc"));
   TEST_ASSERT_FALSE(tokenEquals("abc", "abd"));       // last char differs
   TEST_ASSERT_FALSE(tokenEquals("abc", "abcd"));      // length differs
-  TEST_ASSERT_TRUE(tokenEquals("", ""));
+  // Empty tokens are never accepted: two empties are not proof of anything.
+  TEST_ASSERT_FALSE(tokenEquals("", ""));
   TEST_ASSERT_FALSE(tokenEquals(nullptr, "abc"));
   TEST_ASSERT_FALSE(tokenEquals("abc", nullptr));
 }
 
-void test_using_default_token(void) {
-  char mac_token[16];
-  TEST_ASSERT_TRUE(formatMacToken(0xAABBCCDDEEFFULL, mac_token, sizeof(mac_token)));
-  TEST_ASSERT_TRUE(usingDefaultToken(mac_token, 0xAABBCCDDEEFFULL));
-  // A different MAC no longer matches the derived default.
-  TEST_ASSERT_FALSE(usingDefaultToken(mac_token, 0x112233445566ULL));
-  // Case matters: the default is lowercase hex.
-  TEST_ASSERT_FALSE(usingDefaultToken("AABBCCDDEEFF", 0xAABBCCDDEEFFULL));
-  TEST_ASSERT_FALSE(usingDefaultToken("custom-token", 0xAABBCCDDEEFFULL));
-  TEST_ASSERT_FALSE(usingDefaultToken(nullptr, 0xAABBCCDDEEFFULL));
+void test_bytes_to_hex(void) {
+  const uint8_t raw[16] = {0x00, 0x01, 0x0f, 0x10, 0xab, 0xcd, 0xef, 0x99,
+                           0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+  char out[33];
+  TEST_ASSERT_TRUE(bytesToHex(raw, 16, out, sizeof(out)));
+  TEST_ASSERT_EQUAL_STRING("00010f10abcdef991122334455667788", out);
+  TEST_ASSERT_EQUAL_INT(32, (int)strlen(out));
+  TEST_ASSERT_FALSE(bytesToHex(raw, 16, out, 32));  // needs NUL
+  TEST_ASSERT_FALSE(bytesToHex(nullptr, 16, out, sizeof(out)));
+}
+
+void test_valid_configured_token(void) {
+  TEST_ASSERT_TRUE(validConfiguredToken("0123456789abcdef"));
+  TEST_ASSERT_TRUE(validConfiguredToken("Ab-9_x.yAb-9_x.y"));
+  TEST_ASSERT_FALSE(validConfiguredToken("0123456789abcde"));   // 15 chars
+  TEST_ASSERT_FALSE(validConfiguredToken(""));
+  TEST_ASSERT_FALSE(validConfiguredToken(nullptr));
+  TEST_ASSERT_FALSE(validConfiguredToken("token dengan spasi"));
+  char longToken[SLX_TOKEN_MAX_LEN + 2];
+  memset(longToken, 'a', sizeof(longToken) - 1);
+  longToken[sizeof(longToken) - 1] = '\0';
+  TEST_ASSERT_FALSE(validConfiguredToken(longToken));           // 65 chars
+}
+
+void test_valid_ap_pass(void) {
+  TEST_ASSERT_TRUE(validApPass("abcdefgh"));
+  TEST_ASSERT_TRUE(validApPass("smartlux-1234"));
+  TEST_ASSERT_FALSE(validApPass("aaaaaaa"));    // < 8
+  TEST_ASSERT_FALSE(validApPass("aaaaaaaa"));   // all one character
+  TEST_ASSERT_FALSE(validApPass("sandi\tap"));  // non-printable
+  TEST_ASSERT_FALSE(validApPass(nullptr));
+}
+
+void test_valid_ota_pass(void) {
+  TEST_ASSERT_TRUE(validOtaPass("SmartLux-2026!"));
+  TEST_ASSERT_FALSE(validOtaPass("short1!A"));             // < 12
+  TEST_ASSERT_FALSE(validOtaPass("alllowercase"));         // one class
+  TEST_ASSERT_FALSE(validOtaPass("aaaaaaaaaaaa"));         // repeated
+  TEST_ASSERT_FALSE(validOtaPass("ci-ota-password"));      // public dummy
+  TEST_ASSERT_FALSE(validOtaPass("Ci-0ta-Passw0rd!"));     // old public dummy
+  TEST_ASSERT_FALSE(validOtaPass("password"));             // placeholder
+  TEST_ASSERT_FALSE(validOtaPass(nullptr));
+  char longPass[66];
+  memset(longPass, 'a', sizeof(longPass) - 1);
+  longPass[0] = 'A';
+  longPass[1] = '1';
+  longPass[2] = '!';
+  longPass[sizeof(longPass) - 1] = '\0';
+  TEST_ASSERT_FALSE(validOtaPass(longPass));               // 65 chars
+}
+
+void test_auth_backoff(void) {
+  TEST_ASSERT_EQUAL_UINT32(0, authBackoffMs(0));
+  TEST_ASSERT_EQUAL_UINT32(0, authBackoffMs(2));
+  TEST_ASSERT_EQUAL_UINT32(1000, authBackoffMs(3));
+  TEST_ASSERT_EQUAL_UINT32(2000, authBackoffMs(4));
+  TEST_ASSERT_EQUAL_UINT32(4000, authBackoffMs(5));
+  TEST_ASSERT_EQUAL_UINT32(60000, authBackoffMs(9));
+  TEST_ASSERT_EQUAL_UINT32(60000, authBackoffMs(100));
+  // Deadline uses the signed 32-bit millis() difference: rollover-safe.
+  TEST_ASSERT_FALSE(authBlocked(100, 0));
+  TEST_ASSERT_TRUE(authBlocked(100, 200));
+  TEST_ASSERT_FALSE(authBlocked(300, 200));
+  TEST_ASSERT_TRUE(authBlocked(0xFFFFFFF0UL, 10));  // deadline after wrap
+  TEST_ASSERT_FALSE(authBlocked(10, 0xFFFFFFF0UL)); // block already expired
+}
+
+void test_enroll_body_only(void) {
+  TEST_ASSERT_TRUE(enrollBodyOnly(true, true, false, 1, true, true));
+  TEST_ASSERT_FALSE(enrollBodyOnly(false, true, false, 1, true, true));  // GET
+  TEST_ASSERT_FALSE(enrollBodyOnly(true, true, true, 2, true, true));    // ?t= arg
+  TEST_ASSERT_FALSE(enrollBodyOnly(true, true, false, 2, true, true));   // extra arg
+  TEST_ASSERT_FALSE(enrollBodyOnly(true, true, false, 1, false, true));  // not plain
+  TEST_ASSERT_FALSE(enrollBodyOnly(true, true, false, 1, true, false));  // empty body
+  TEST_ASSERT_FALSE(enrollBodyOnly(true, false, false, 1, true, true));  // no plain
 }
 
 void test_valid_cookie_value(void) {
@@ -432,9 +489,13 @@ int main(int, char **) {
   RUN_TEST(test_button_debounce_release_edge);
   RUN_TEST(test_button_debounce_bounce_rejected);
   RUN_TEST(test_button_debounce_zero_window);
-  RUN_TEST(test_format_mac_token);
   RUN_TEST(test_token_equals);
-  RUN_TEST(test_using_default_token);
+  RUN_TEST(test_bytes_to_hex);
+  RUN_TEST(test_valid_configured_token);
+  RUN_TEST(test_valid_ap_pass);
+  RUN_TEST(test_valid_ota_pass);
+  RUN_TEST(test_auth_backoff);
+  RUN_TEST(test_enroll_body_only);
   RUN_TEST(test_valid_cookie_value);
   RUN_TEST(test_find_cookie_value);
   RUN_TEST(test_mqtt_configured);

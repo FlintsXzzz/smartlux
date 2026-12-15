@@ -65,13 +65,18 @@ test('binding pin map is declared in the firmware', () => {
 
 test('dashboard HTTP routes are registered on the server', () => {
   const src = readIno();
+  // "/" is registered without a method now: GET serves the dashboard and POST
+  // is the token-enrolment body. /api/config is GET (read) + POST (mutate);
+  // override/reset are POST-only so state changes cannot ride a GET link.
   const routes = [
-    ...src.matchAll(/server\.on\("([^"]+)", HTTP_GET, (\w+)\);/g),
+    ...src.matchAll(/server\.on\("([^"]+)", (?:HTTP_GET, |HTTP_POST, )?(\w+)\);/g),
   ].map((m) => m[1]);
+  assert.match(src, /server\.on\("\/api\/override", HTTP_POST, handleOverride\);/);
+  assert.match(src, /server\.on\("\/api\/reset", HTTP_POST, handleReset\);/);
   // The four original routes are the stable public API; history/export/chart
   // and the runtime config endpoint were added later.
   assert.deepEqual(
-    [...routes].sort(),
+    [...new Set(routes)].sort(),
     [
       '/',
       '/api/config',

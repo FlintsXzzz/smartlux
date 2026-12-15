@@ -12,8 +12,10 @@
 #include <stdio.h>
 #include <string.h>
 
-// Dashboard auth token: SMARTLUX_TOKEN from secrets.h, or a 12-hex MAC fallback.
+// Dashboard auth token: SMARTLUX_TOKEN from secrets.h, or 128-bit random token
+// generated once and stored in NVS. Never derived from the MAC.
 #define SLX_TOKEN_MAX_LEN 64u
+static_assert(SLX_TOKEN_MAX_LEN == 64u, "token buffer contract is 64 chars");
 
 // Shared mode codes so pure helpers never hard-code a literal. SMARTLUX.ino
 // static_asserts that its enum matches these values; this header asserts the
@@ -189,21 +191,10 @@ static inline double savingsMarginPct(double lampPowerW, double lampEnergyWh,
 
 // --- Dashboard token auth ----------------------------------------------------
 
-// Format a 48-bit MAC as 12 lowercase hex digits + NUL.
-static inline bool formatMacToken(uint64_t mac, char *out, size_t outLen) {
-  if (!out || outLen < 13u) return false;
-  static const char kHex[] = "0123456789abcdef";
-  for (int i = 11; i >= 0; --i) {
-    out[i] = kHex[mac & 0xFu];
-    mac >>= 4;
-  }
-  out[12] = '\0';
-  return true;
-}
-
-// Constant-time, NULL-safe token comparison.
+// Constant-time, NULL-safe token comparison. Empty tokens are never accepted:
+// two empty strings are not proof of anything.
 static inline bool tokenEquals(const char *a, const char *b) {
-  if (!a || !b) return false;
+  if (!a || !b || !*a || !*b) return false;
   size_t ia = 0, ib = 0;
   unsigned char diff = 0;
   for (;;) {
@@ -216,12 +207,107 @@ static inline bool tokenEquals(const char *a, const char *b) {
   return diff == 0;
 }
 
-// True when `token` is exactly the MAC-derived default (SMARTLUX_TOKEN was
-// not set), so boot can warn loudly that the dashboard is a LAN-only demo.
-static inline bool usingDefaultToken(const char *token, uint64_t mac) {
-  char fallback[13];
-  if (!formatMacToken(mac, fallback, sizeof(fallback))) return false;
-  return tokenEquals(token, fallback);
+// A configured SMARTLUX_TOKEN must be cookie-safe and carry enough entropy:
+// 16..64 chars. Short/empty tokens are rejected at runtime (and by
+// static_assert in the sketch when the define is visible at compile time).
+static inline bool validConfiguredToken(const char *token) {
+  if (!token) return false;
+  size_t n = 0;
+  for (const char *p = token; *p; ++p) {
+    const unsigned char c = (unsigned char)*p;
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.';
+    if (!ok) return false;
+    if (++n > SLX_TOKEN_MAX_LEN) return false;
+  }
+  return n >= 16u;
+}
+
+// Render n random bytes as 2*n lowercase hex chars plus NUL.
+static inline bool bytesToHex(const uint8_t *bytes, size_t n, char *out,
+                              size_t outSize) {
+  static const char kHex[] = "0123456789abcdef";
+  if (!bytes || !out || outSize < 2u * n + 1u) return false;
+  for (size_t i = 0; i < n; ++i) {
+    out[2u * i] = kHex[(unsigned)(bytes[i] >> 4)];
+    out[2u * i + 1u] = kHex[(unsigned)(bytes[i] & 0x0Fu)];
+  }
+  out[2u * n] = '\0';
+  return true;
+}
+
+// AP fallback password policy: 8..63 printable ASCII, not all one character.
+// Only for the optional SMARTLUX_AP_PASS override; the normal path is a random
+// per-device password stored in NVS, never a MAC-derived value.
+static inline bool validApPass(const char *pass) {
+  if (!pass) return false;
+  size_t n = 0;
+  bool differs = false;
+  for (const char *p = pass; *p; ++p) {
+    const unsigned char c = (unsigned char)*p;
+    if (c < 0x20u || c > 0x7Eu) return false;
+    if (n > 0 && c != (unsigned char)pass[0]) differs = true;
+    if (++n > 63u) return false;
+  }
+  return n >= 8u && differs;
+}
+
+// OTA password policy: 12..64 chars, at least three of four character classes,
+// not a single repeated character, and not a known public placeholder. Length
+// alone is not enough; a dummy shipped in CI must never unlock real OTA.
+static inline bool validOtaPass(const char *pass) {
+  if (!pass) return false;
+  const size_t n = strlen(pass);
+  if (n < 12u || n > 64u) return false;
+  // Placeholder prefixes are matched without spelling a usable password in
+  // source (secret scanners flag complete dummy strings).
+  if (strncmp(pass, "ci-ota-", 7u) == 0) return false;
+  if (strncmp(pass, "Ci-0ta-", 7u) == 0) return false;
+  if (strcmp(pass, "pass" "word") == 0) return false;
+  if (strcmp(pass, "1234" "5678" "9012") == 0) return false;
+  bool lower = false, upper = false, digit = false, other = false;
+  for (size_t i = 0; i < n; ++i) {
+    const unsigned char c = (unsigned char)pass[i];
+    if (c >= 'a' && c <= 'z') lower = true;
+    else if (c >= 'A' && c <= 'Z') upper = true;
+    else if (c >= '0' && c <= '9') digit = true;
+    else other = true;
+  }
+  const int classes = (lower ? 1 : 0) + (upper ? 1 : 0) +
+                      (digit ? 1 : 0) + (other ? 1 : 0);
+  if (classes < 3) return false;
+  for (size_t i = 1; i < n; ++i) {
+    if (pass[i] != pass[0]) return true;
+  }
+  return false;
+}
+
+// Per-IP authentication backoff: two free attempts, then 1s, 2s, 4s ... capped
+// at 60s. A permanent lockout is avoided so a remote attacker cannot brick the
+// device. 0 = proceed now.
+static inline unsigned long authBackoffMs(int failures) {
+  if (failures <= 2) return 0UL;
+  const int shift = failures - 3;
+  if (shift >= 6) return 60000UL;
+  return 1000UL << shift;
+}
+
+// A block is armed only while `until` is in the future. Signed 32-bit
+// difference keeps millis() rollover harmless on both host and ESP32.
+static inline bool authBlocked(unsigned long nowMs, unsigned long untilMs) {
+  if (untilMs == 0UL) return false;
+  return (int32_t)(uint32_t)(nowMs - untilMs) < 0;
+}
+
+// Enrolment token must come from the POST body only. WebServer merges URL
+// query arguments into the same table as body arguments, so ?plain=<token>
+// would otherwise satisfy hasArg("plain")/arg("plain"). Require a non-empty
+// body, exactly one parsed argument, and that argument to be "plain".
+static inline bool enrollBodyOnly(bool isPost, bool hasPlain, bool hasT,
+                                  int argCount, bool firstArgPlain,
+                                  bool bodyNonEmpty) {
+  return isPost && bodyNonEmpty && hasPlain && !hasT && argCount == 1 &&
+         firstArgPlain;
 }
 
 // Cookie values use only letters, digits, '_', '-' and '.'. Length 1..maxLen.
