@@ -1,10 +1,27 @@
+# Dependabot policy: one bot per repo. Dependabot is the standard; Renovate was
+# removed because two bots competing produced duplicate/conflicting PRs
+# (47 bot PRs in one week).
+# - weekly on mondays, max 10 open PRs
+# - minor+patch grouped per ecosystem; majors stay ungrouped so each is
+#   reviewed individually (apply label "deps-major-needs-compat" at review)
+# - entries only exist for directories that actually contain manifests
 version: 2
 updates:
-  # Keep GitHub Actions used by the CI workflow current.
-  # PlatformIO/Arduino dependencies are pinned in platformio.ini and are not
-  # scanned here; bump them deliberately when the firmware is re-verified.
+# PlatformIO/Arduino deps are pinned in platformio.ini and bumped
+    # deliberately after firmware re-verification; Actions are the only
+    # Dependabot-managed surface here.
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+      day: "monday"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+    groups:
+      github-actions-root-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
