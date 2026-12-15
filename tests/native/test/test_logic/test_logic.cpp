@@ -303,6 +303,40 @@ void test_auth_backoff(void) {
   TEST_ASSERT_FALSE(authBlocked(10, 0xFFFFFFF0UL)); // block already expired
 }
 
+// Boundary sweep for the auth/encoding helpers: exact length limits and
+// cookie-unsafe characters at the edges, not just the happy middle.
+void test_auth_boundaries(void) {
+  char token[SLX_TOKEN_MAX_LEN + 1];
+  memset(token, 'a', SLX_TOKEN_MAX_LEN);
+  token[SLX_TOKEN_MAX_LEN] = '\0';
+  TEST_ASSERT_TRUE(validConfiguredToken(token));   // exactly 64
+  token[SLX_TOKEN_MAX_LEN - 1] = ';';
+  TEST_ASSERT_FALSE(validConfiguredToken(token));  // unsafe char at the limit
+  TEST_ASSERT_FALSE(validConfiguredToken("0123456789abcdef;"));
+  TEST_ASSERT_FALSE(validConfiguredToken("0123456789abcde="));
+
+  TEST_ASSERT_FALSE(validOtaPass("Abcdef12345"));  // 11 chars
+  TEST_ASSERT_TRUE(validOtaPass("Abcdef123456"));  // exactly 12, 3 classes
+  char pass[65];
+  memset(pass, 'x', sizeof(pass) - 1);
+  pass[0] = 'A';
+  pass[1] = '1';
+  pass[2] = '!';
+  pass[sizeof(pass) - 1] = '\0';
+  TEST_ASSERT_TRUE(validOtaPass(pass));            // exactly 64
+
+  // Zero bytes still NUL-terminate and therefore need one byte of room.
+  const uint8_t empty[1] = {0};
+  char out[1] = {'x'};
+  TEST_ASSERT_TRUE(bytesToHex(empty, 0, out, sizeof(out)));
+  TEST_ASSERT_EQUAL_STRING("", out);
+  TEST_ASSERT_FALSE(bytesToHex(empty, 0, out, 0));
+
+  // Backoff schedule: 1s << (failures - 3), capped at 60 s.
+  TEST_ASSERT_EQUAL_UINT32(32000, authBackoffMs(8));
+  TEST_ASSERT_EQUAL_UINT32(60000, authBackoffMs(9));
+}
+
 void test_enroll_body_only(void) {
   TEST_ASSERT_TRUE(enrollBodyOnly(true, true, false, 1, true, true));
   TEST_ASSERT_FALSE(enrollBodyOnly(false, true, false, 1, true, true));  // GET
@@ -495,6 +529,7 @@ int main(int, char **) {
   RUN_TEST(test_valid_ap_pass);
   RUN_TEST(test_valid_ota_pass);
   RUN_TEST(test_auth_backoff);
+  RUN_TEST(test_auth_boundaries);
   RUN_TEST(test_enroll_body_only);
   RUN_TEST(test_valid_cookie_value);
   RUN_TEST(test_find_cookie_value);
